@@ -1,0 +1,6 @@
+PLOT_DIR/
+HGCalShowers/
+__pycache__/
+plotting/__pycache__/
+slurm/
+uv.lock

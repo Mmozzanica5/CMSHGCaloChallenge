@@ -1,26 +1,26 @@
 import argparse
+import copy
 import json
 import os
-import warnings
 import random
-import copy
+import warnings
 
 import h5py
 import jetnet
 import numpy as np
 import torch
 import torch.utils.data as torchdata
+import utils
+from plotting.plotting_utils import make_hist, make_profile
+from scipy.stats import kstest
 from sklearn.calibration import calibration_curve
 from sklearn.isotonic import IsotonicRegression
 from sklearn.metrics import accuracy_score, roc_auc_score
 from sklearn.preprocessing import StandardScaler
-from scipy.stats import kstest
 
-import utils
-from plotting.plotting_utils import make_hist, make_profile
 
-#set random seed for everything
-def set_seed(seed = 42):
+# set random seed for everything
+def set_seed(seed=42):
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -28,6 +28,7 @@ def set_seed(seed = 42):
     # Essential for reproducibility, but may impact performance
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
+
 
 def _map_weights_to_layers(weights, n_layers, key_name):
     if len(weights) == n_layers + 1:
@@ -57,8 +58,8 @@ def load_layer_weights_from_json(weights_file, key_name, n_layers):
 
 
 def train_and_evaluate_cls(model, data_train, data_test, optim, arg):
-    """ train the model and evaluate along the way"""
-    best_eval_acc = float('-inf')
+    """train the model and evaluate along the way"""
+    best_eval_acc = float("-inf")
     arg.best_epoch = -1
     try:
         for i in range(arg.cls_n_epochs):
@@ -67,11 +68,11 @@ def train_and_evaluate_cls(model, data_train, data_test, optim, arg):
                 eval_acc, _ = evaluate_cls(model, data_test, arg)
             if eval_acc > best_eval_acc:
                 best_eval_acc = eval_acc
-                arg.best_epoch = i+1
-                #filename = arg.mode + '_' + arg.dataset + '.pt'
-                #torch.save({'model_state_dict':model.state_dict()},
-                           #os.path.join(arg.output_dir, filename))
-            if eval_acc == 1.:
+                arg.best_epoch = i + 1
+                # filename = arg.mode + '_' + arg.dataset + '.pt'
+                # torch.save({'model_state_dict':model.state_dict()},
+                # os.path.join(arg.output_dir, filename))
+            if eval_acc == 1.0:
                 break
     except KeyboardInterrupt:
         # training can be cut short with ctrl+c, for example if overfitting between train/test set
@@ -79,15 +80,16 @@ def train_and_evaluate_cls(model, data_train, data_test, optim, arg):
         pass
     return model
 
+
 def train_cls(model, data_train, optim, epoch, arg):
-    """ train one step """
+    """train one step"""
     model.train()
     for i, data_batch in enumerate(data_train):
         if arg.save_mem:
             data_batch = data_batch[0].to(arg.device)
         else:
             data_batch = data_batch[0]
-        #input_vector, target_vector = torch.split(data_batch, [data_batch.size()[1]-1, 1], dim=1)
+        # input_vector, target_vector = torch.split(data_batch, [data_batch.size()[1]-1, 1], dim=1)
         input_vector, target_vector = data_batch[:, :-1], data_batch[:, -1]
         output_vector = model(input_vector)
         criterion = torch.nn.BCEWithLogitsLoss()
@@ -97,9 +99,12 @@ def train_cls(model, data_train, optim, epoch, arg):
         loss.backward()
         optim.step()
 
-        if i % (len(data_train)//2) == 0:
-            print('Epoch {:3d} / {}, step {:4d} / {}; loss {:.4f}'.format(
-                epoch+1, arg.cls_n_epochs, i, len(data_train), loss.item()))
+        if i % (len(data_train) // 2) == 0:
+            print(
+                "Epoch {:3d} / {}, step {:4d} / {}; loss {:.4f}".format(
+                    epoch + 1, arg.cls_n_epochs, i, len(data_train), loss.item()
+                )
+            )
         # PREDICTIONS
         pred = torch.round(torch.sigmoid(output_vector.detach()))
         target = torch.round(target_vector.detach())
@@ -111,13 +116,16 @@ def train_cls(model, data_train, optim, epoch, arg):
             res_pred = torch.cat((res_pred, pred), 0)
 
     try:
-        print("Accuracy on training set is",
-          accuracy_score(res_true.cpu(), np.clip(res_pred.cpu(), 0., 1.0)))
+        print(
+            "Accuracy on training set is",
+            accuracy_score(res_true.cpu(), np.clip(res_pred.cpu(), 0.0, 1.0)),
+        )
     except:
         print("Nans")
 
+
 def evaluate_cls(model, data_test, arg, final_eval=False, calibration_data=None):
-    """ evaluate on test set """
+    """evaluate on test set"""
     model.eval()
     for j, data_batch in enumerate(data_test):
         if arg.save_mem:
@@ -137,8 +145,8 @@ def evaluate_cls(model, data_test, arg, final_eval=False, calibration_data=None)
     BCE = torch.nn.BCEWithLogitsLoss()(result_pred, result_true)
     result_pred = torch.round(torch.sigmoid(result_pred)).cpu().numpy()
     result_true = result_true.cpu().numpy().astype(np.float32)
-    result_pred = np.clip(np.round(result_pred), 0., 1.0)
-    #print(np.amin(result_pred), np.amax(result_pred), np.sum(np.isnan(result_pred)))
+    result_pred = np.clip(np.round(result_pred), 0.0, 1.0)
+    # print(np.amin(result_pred), np.amax(result_pred), np.sum(np.isnan(result_pred)))
     try:
         eval_acc = accuracy_score(result_true, result_pred)
     except:
@@ -153,15 +161,18 @@ def evaluate_cls(model, data_test, arg, final_eval=False, calibration_data=None)
         print("unrescaled calibration curve:", prob_true, prob_pred)
         calibrator = calibrate_classifier(model, calibration_data, arg)
         rescaled_pred = calibrator.predict(result_pred)
-        eval_acc = accuracy_score(result_true, np.clip(np.round(rescaled_pred), 0., 1.0))
+        eval_acc = accuracy_score(
+            result_true, np.clip(np.round(rescaled_pred), 0.0, 1.0)
+        )
         print("Rescaled accuracy is", eval_acc)
         eval_auc = roc_auc_score(result_true, rescaled_pred)
-    return eval_acc, eval_auc 
+    return eval_acc, eval_auc
+
 
 def calibrate_classifier(model, calibration_data, arg):
-    """ reads in calibration data and performs a calibration with isotonic regression"""
+    """reads in calibration data and performs a calibration with isotonic regression"""
     model.eval()
-    assert calibration_data is not None, ("Need calibration data for calibration!")
+    assert calibration_data is not None, "Need calibration data for calibration!"
     for j, data_batch in enumerate(calibration_data):
         if arg.save_mem:
             data_batch = data_batch[0].to(arg.device)
@@ -179,16 +190,18 @@ def calibrate_classifier(model, calibration_data, arg):
             result_pred = torch.cat((result_pred, pred), 0)
     result_true = result_true.cpu().numpy()
     result_pred = result_pred.cpu().numpy()
-    iso_reg = IsotonicRegression(out_of_bounds='clip', y_min=1e-6, y_max=1.-1e-6).fit(result_pred,
-                                                                                      result_true)
+    iso_reg = IsotonicRegression(
+        out_of_bounds="clip", y_min=1e-6, y_max=1.0 - 1e-6
+    ).fit(result_pred, result_true)
     return iso_reg
 
 
 class DNN(torch.nn.Module):
-    """ NN for vanilla classifier. Does not have sigmoid activation in last layer, should
-        be used with torch.nn.BCEWithLogitsLoss()
+    """NN for vanilla classifier. Does not have sigmoid activation in last layer, should
+    be used with torch.nn.BCEWithLogitsLoss()
     """
-    def __init__(self, num_layer, num_hidden, input_dim, dropout_probability=0.):
+
+    def __init__(self, num_layer, num_hidden, input_dim, dropout_probability=0.0):
         super(DNN, self).__init__()
 
         self.dpo = dropout_probability
@@ -206,19 +219,25 @@ class DNN(torch.nn.Module):
         self.layers = torch.nn.Sequential(*all_layers)
 
     def forward(self, x):
-        """ Forward pass through the DNN """
+        """Forward pass through the DNN"""
         x = self.layers(x)
         return x
 
+
 def get_feat_names(nLayers):
-    feat_names = ['Incident Energy', 'Energy Ratio']
+    feat_names = ["Incident Energy", "Energy Ratio"]
     # removed: redundant with longitudinal profile (fraction or absolute via --use_absolute)
-    #for i in range(nLayers): feat_names.append("Log Energy Layer %i" % i)
-    for i in range(nLayers): feat_names.append("X Center Layer %i" % i)
-    for i in range(nLayers): feat_names.append("X Width Layer %i" % i)
-    for i in range(nLayers): feat_names.append("Y Center Layer %i" % i)
-    for i in range(nLayers): feat_names.append("Y Width Layer %i" % i)
-    for i in range(nLayers): feat_names.append("Occupancy Layer %i" % i)
+    # for i in range(nLayers): feat_names.append("Log Energy Layer %i" % i)
+    for i in range(nLayers):
+        feat_names.append("X Center Layer %i" % i)
+    for i in range(nLayers):
+        feat_names.append("X Width Layer %i" % i)
+    for i in range(nLayers):
+        feat_names.append("Y Center Layer %i" % i)
+    for i in range(nLayers):
+        feat_names.append("Y Width Layer %i" % i)
+    for i in range(nLayers):
+        feat_names.append("Occupancy Layer %i" % i)
 
     return feat_names
 
@@ -226,45 +245,49 @@ def get_feat_names(nLayers):
 def compute_profiles(showers, geom, n_rings):
     """Compute longitudinal and transverse shower profiles."""
     eps = 1e-8
-    E_total = np.sum(showers, axis=(1,2)).reshape(showers.shape[0], 1)
+    E_total = np.sum(showers, axis=(1, 2)).reshape(showers.shape[0], 1)
     E_layer = np.sum(showers, axis=(2))
     longitudinal_profile = E_layer / (E_total + eps)
 
-    ring_vals = geom.ring_map[:, :geom.max_ncell]
+    ring_vals = geom.ring_map[:, : geom.max_ncell]
     ring_vals = np.where(ring_vals >= 0, ring_vals, -1).astype(np.int32)
-    ring_onehot = (ring_vals[None, :, :] == np.arange(n_rings)[:, None, None]).astype(np.float32)
-    ring_energies = np.einsum('rlc,slc->sr', ring_onehot, showers)
+    ring_onehot = (ring_vals[None, :, :] == np.arange(n_rings)[:, None, None]).astype(
+        np.float32
+    )
+    ring_energies = np.einsum("rlc,slc->sr", ring_onehot, showers)
     transverse_profile = ring_energies / (E_total + eps)
 
-    return longitudinal_profile.astype(np.float32), transverse_profile.astype(np.float32)
+    return longitudinal_profile.astype(np.float32), transverse_profile.astype(
+        np.float32
+    )
 
 
 def compute_feats(showers, incident_E, geom):
 
     eps = 1e-8
-    E_total = np.sum(showers, axis=(1,2)).reshape(showers.shape[0], 1)
+    E_total = np.sum(showers, axis=(1, 2)).reshape(showers.shape[0], 1)
     E_ratio = E_total / incident_E
     # removed: redundant with longitudinal profile (fraction or absolute via --use_absolute)
-    #E_layer = np.sum(showers, axis=(2))
-    #E_per_layer = np.log10(E_layer + eps)
-    x_vals = geom.xmap[:, :geom.max_ncell]
+    # E_layer = np.sum(showers, axis=(2))
+    # E_per_layer = np.log10(E_layer + eps)
+    x_vals = geom.xmap[:, : geom.max_ncell]
     E_x_center = utils.WeightedMean(x_vals, showers, axis=(2))
     E_x2_center = utils.WeightedMean(x_vals, showers, power=2, axis=(2))
     E_x_width = utils.GetWidth(E_x_center, E_x2_center)
 
-    y_vals = geom.ymap[:, :geom.max_ncell]
+    y_vals = geom.ymap[:, : geom.max_ncell]
     E_y_center = utils.WeightedMean(y_vals, showers, axis=(2))
     E_y2_center = utils.WeightedMean(y_vals, showers, power=2, axis=(2))
     E_y_width = utils.GetWidth(E_y_center, E_y2_center)
 
-    layer_voxels = np.reshape(showers,(showers.shape[0],showers.shape[1],-1))
-    layer_occupancy = np.sum(layer_voxels > eps, axis = -1)
+    layer_voxels = np.reshape(showers, (showers.shape[0], showers.shape[1], -1))
+    layer_occupancy = np.sum(layer_voxels > eps, axis=-1)
 
     feats = np.concatenate(
         [
             incident_E,
             E_ratio,
-            #E_per_layer,  # removed: redundant with profiles
+            # E_per_layer,  # removed: redundant with profiles
             E_x_center,
             E_x_width,
             E_y_center,
@@ -278,8 +301,8 @@ def compute_feats(showers, incident_E, geom):
 
 
 def ttv_split(data1, split=np.array([0.7, 0.2, 0.1])):
-    """ splits data1 and data2 in train/test/val according to split,
-        returns shuffled and merged arrays
+    """splits data1 and data2 in train/test/val according to split,
+    returns shuffled and merged arrays
     """
     num_events = (len(data1) * split).astype(int)
     np.random.shuffle(data1)
@@ -295,28 +318,29 @@ def compute_metrics(flags):
     utils.SetStyle()
     nevts = int(flags.nevts)
     dataset_config = utils.LoadJson(flags.config)
-    geom_file = dataset_config.get('BIN_FILE', '')
-    dataset_num = dataset_config.get('DATASET_NUM', 2)
-    hgcal = dataset_config.get('HGCAL', False)
-    max_cells = dataset_config.get('MAX_CELLS', None)
+    geom_file = dataset_config.get("BIN_FILE", "")
+    dataset_num = dataset_config.get("DATASET_NUM", 2)
+    hgcal = dataset_config.get("HGCAL", False)
+    max_cells = dataset_config.get("MAX_CELLS", None)
 
-    if(torch.cuda.is_available()): device = torch.device('cuda')
-    else: device = torch.device('cpu')
+    if torch.cuda.is_available():
+        device = torch.device("cuda")
+    else:
+        device = torch.device("cpu")
     flags.device = device
-
 
     geom = utils.load_geom(geom_file)
 
-
-    shape_plot = dataset_config['SHAPE_ORIG']
-    valid_rings = geom.ring_map[:, :geom.max_ncell]
+    shape_plot = dataset_config["SHAPE_ORIG"]
+    valid_rings = geom.ring_map[:, : geom.max_ncell]
     valid_rings = valid_rings[valid_rings >= 0]
     nRings = int(np.amax(valid_rings)) + 1 if valid_rings.size else 0
 
     print("Data shape", shape_plot)
     print("Feature rings", nRings)
 
-    if(not os.path.exists(flags.plot_folder)): os.makedirs(flags.plot_folder, exist_ok=True)
+    if not os.path.exists(flags.plot_folder):
+        os.makedirs(flags.plot_folder, exist_ok=True)
 
     layer_weights = None
     if flags.apply_layer_weights:
@@ -325,42 +349,46 @@ def compute_metrics(flags):
             flags.layer_weights_key,
             shape_plot[1],
         )
-        print("Applying %s from %s" % (flags.layer_weights_key, flags.layer_weights_file))
-        print("Layer weight range: %.3f to %.3f" % (np.amin(layer_weights), np.amax(layer_weights)))
+        print(
+            "Applying %s from %s" % (flags.layer_weights_key, flags.layer_weights_file)
+        )
+        print(
+            "Layer weight range: %.3f to %.3f"
+            % (np.amin(layer_weights), np.amax(layer_weights))
+        )
 
     geom_conv = None
 
-
-
-    def LoadFile(fname, EMin = -1.0, nevts = -1, EMin_rescale=True):
+    def LoadFile(fname, EMin=-1.0, nevts=-1, EMin_rescale=True):
         print("Load %s" % fname)
         end = None if nevts < 0 else nevts
-        with h5py.File(fname,"r") as h5f:
-            if(hgcal):
-                generated = h5f['showers'][:end,:,:dataset_config['MAX_CELLS']]
-                energies = h5f['gen_info'][:end,0]
+        with h5py.File(fname, "r") as h5f:
+            if hgcal:
+                generated = h5f["showers"][:end, :, : dataset_config["MAX_CELLS"]]
+                energies = h5f["gen_info"][:end, 0]
             else:
-                scale_fac = 1000.
-                generated = h5f['showers'][:end] * scale_fac
-                energies = h5f['incident_energies'][:end] * scale_fac
+                scale_fac = 1000.0
+                generated = h5f["showers"][:end] * scale_fac
+                energies = h5f["incident_energies"][:end] * scale_fac
 
-        energies = np.reshape(energies,(-1,1))
-        generated = np.reshape(generated,shape_plot)
-        if(EMin > 0.): # apply min energy cut on the unreweighted showers, mimicking the fact that we are cutting off the noise and then correct the layers' relative importance a la the weights!
+        energies = np.reshape(energies, (-1, 1))
+        generated = np.reshape(generated, shape_plot)
+        if (
+            EMin > 0.0
+        ):  # apply min energy cut on the unreweighted showers, mimicking the fact that we are cutting off the noise and then correct the layers' relative importance a la the weights!
             mask = generated < EMin
-            generated[mask] = 0.
+            generated[mask] = 0.0
 
         if layer_weights is not None:
             # Apply proper per-layer sampling fraction weights
             generated *= layer_weights.reshape((1, -1, 1))
         elif hgcal:
             # Legacy: uniform x1000 as crude sampling fraction approximation
-            generated *= 1000.
+            generated *= 1000.0
 
+        return generated, energies
 
-        return generated,energies
-
-    def LoadSample(fname, EMin = -1.0, nevts = -1, reprocess=False, EMin_rescale=False):
+    def LoadSample(fname, EMin=-1.0, nevts=-1, reprocess=False, EMin_rescale=False):
         suffix = ".feat.v4"  # v4: removed per-layer log energy from feats (redundant with profiles)
         if layer_weights is not None:
             suffix += ".%s" % flags.layer_weights_key
@@ -372,20 +400,31 @@ def compute_metrics(flags):
         feat_file_local = os.path.join(flags.plot_folder, feat_basename)
         feat_file = feat_file_src if os.path.exists(feat_file_src) else feat_file_local
 
-        if(os.path.exists(feat_file) and not reprocess):
+        if os.path.exists(feat_file) and not reprocess:
             print("Load %s" % feat_file)
             data = np.load(feat_file)
-            return data['feats'], data['long_profile'], data['trans_profile']
+            return data["feats"], data["long_profile"], data["trans_profile"]
         else:
-            showers, energies = LoadFile(fname, EMin, flags.nevts, EMin_rescale=EMin_rescale)
+            showers, energies = LoadFile(
+                fname, EMin, flags.nevts, EMin_rescale=EMin_rescale
+            )
             feats = compute_feats(showers, energies, geom)
             long_profile, trans_profile = compute_profiles(showers, geom, nRings)
             try:
-                np.savez(feat_file_src, feats=feats, long_profile=long_profile, trans_profile=trans_profile)
+                np.savez(
+                    feat_file_src,
+                    feats=feats,
+                    long_profile=long_profile,
+                    trans_profile=trans_profile,
+                )
             except OSError:
-                np.savez(feat_file_local, feats=feats, long_profile=long_profile, trans_profile=trans_profile)
+                np.savez(
+                    feat_file_local,
+                    feats=feats,
+                    long_profile=long_profile,
+                    trans_profile=trans_profile,
+                )
             return feats, long_profile, trans_profile
-
 
     geant_energies = None
     geant_showers = None
@@ -395,16 +434,22 @@ def compute_metrics(flags):
     long_gen = long_geant = None
     trans_gen = trans_geant = None
 
-    if(not flags.geant_only):
-        if(flags.generated == ""):
+    if not flags.geant_only:
+        if flags.generated == "":
             print("Missing data file to plot!")
             exit(1)
         f_sample_list = utils.get_files(flags.generated)
 
         for f_sample in f_sample_list:
             try:
-                feats, lp, tp = LoadSample( f_sample, flags.EMin, flags.nevts, reprocess=flags.reprocess, EMin_rescale=flags.EMin_rescale)
-                if(feats_gen is None):
+                feats, lp, tp = LoadSample(
+                    f_sample,
+                    flags.EMin,
+                    flags.nevts,
+                    reprocess=flags.reprocess,
+                    EMin_rescale=flags.EMin_rescale,
+                )
+                if feats_gen is None:
                     feats_gen, long_gen, trans_gen = feats, lp, tp
                 else:
                     feats_gen = np.concatenate((feats_gen, feats), axis=0)
@@ -412,22 +457,28 @@ def compute_metrics(flags):
                     trans_gen = np.concatenate((trans_gen, tp), axis=0)
 
                 total_evts = feats_gen.shape[0]
-                if(flags.nevts > 0 and total_evts >= flags.nevts): break
+                if flags.nevts > 0 and total_evts >= flags.nevts:
+                    break
             except (OSError, KeyError, ValueError):
                 print("Bad file, skipping")
 
         print("Loaded %i generated showers" % total_evts)
 
-
-    f_geant_list = utils.get_files(dataset_config['EVAL'], folder=flags.data_folder)
+    f_geant_list = utils.get_files(dataset_config["EVAL"], folder=flags.data_folder)
     for f_sample in f_geant_list:
         try:
-            feats, lp, tp = LoadSample( f_sample, flags.EMin, flags.nevts, reprocess=flags.reprocess, EMin_rescale=flags.EMin_rescale)
+            feats, lp, tp = LoadSample(
+                f_sample,
+                flags.EMin,
+                flags.nevts,
+                reprocess=flags.reprocess,
+                EMin_rescale=flags.EMin_rescale,
+            )
         except (OSError, KeyError, ValueError):
             print("Bad Geant file, skipping")
             continue
 
-        if(feats_geant is None):
+        if feats_geant is None:
             feats_geant, long_geant, trans_geant = feats, lp, tp
         else:
             feats_geant = np.concatenate((feats_geant, feats), axis=0)
@@ -435,9 +486,10 @@ def compute_metrics(flags):
             trans_geant = np.concatenate((trans_geant, tp), axis=0)
 
         total_evts = feats_geant.shape[0]
-        if(flags.nevts > 0 and total_evts >= flags.nevts): break
+        if flags.nevts > 0 and total_evts >= flags.nevts:
+            break
 
-    if(feats_geant is None):
+    if feats_geant is None:
         raise RuntimeError("No valid Geant files were loaded from EVAL list.")
 
     # sanity checks on the calculated features
@@ -451,58 +503,57 @@ def compute_metrics(flags):
     nLayers = shape_plot[1]
     feat_names = get_feat_names(nLayers)
 
-    if(flags.single_energy):
+    if flags.single_energy:
         # remove incident energy feature
         feats_geant = feats_geant[:, 1:]
         feats_gen = feats_gen[:, 1:]
         feat_names = feat_names[1:]
 
-    if(flags.no_occupancy):
-        #don't include occupancy feature
-        feats_no_occupancy = [idx for idx,feat_name in enumerate(feat_names) if 'Occupancy' not in feat_name] 
+    if flags.no_occupancy:
+        # don't include occupancy feature
+        feats_no_occupancy = [
+            idx
+            for idx, feat_name in enumerate(feat_names)
+            if "Occupancy" not in feat_name
+        ]
         feats_geant = feats_geant[:, feats_no_occupancy]
         feats_gen = feats_gen[:, feats_no_occupancy]
         feat_names = [feat_names[idx] for idx in feats_no_occupancy]
 
-
-    #set seed for reproducibility 
+    # set seed for reproducibility
     set_seed(flags.seed)
 
-
-    if(flags.shuffle_labels):
-        #randomly shuffle labels, for diff geant-geant bootstraps
+    if flags.shuffle_labels:
+        # randomly shuffle labels, for diff geant-geant bootstraps
         feats_all = np.concatenate([feats_geant, feats_gen], axis=0)
         np.random.shuffle(feats_all)
-        half_idx = feats_all.shape[0]//2
+        half_idx = feats_all.shape[0] // 2
         feats_geant = feats_all[:half_idx]
         feats_gen = feats_all[half_idx:]
-
 
     do_hists = do_classifier = do_fpd = False
 
     print("mode", flags.mode)
-    if(flags.mode == "all"):
+    if flags.mode == "all":
         do_hists = do_classifier = do_fpd = True
-    elif(flags.mode == "hist"):
+    elif flags.mode == "hist":
         do_hists = True
-    elif(flags.mode == "classifier" or flags.mode == "cls"):
+    elif flags.mode == "classifier" or flags.mode == "cls":
         do_classifier = True
-    elif(flags.mode == "fpd" or flags.mode == "kpd"):
+    elif flags.mode == "fpd" or flags.mode == "kpd":
         do_fpd = True
 
-
-
-    #Separation power
-    if(do_hists):
+    # Separation power
+    if do_hists:
         fname = ""
         sep_power_result_str = ""
         sep_power_sums = {
-            "Energy": 0.,
-            "Transverse":0.,
-            "Center": 0.,
-            "Width": 0.,
-            "Occupancy": 0.,
-            "all": 0.,
+            "Energy": 0.0,
+            "Transverse": 0.0,
+            "Center": 0.0,
+            "Width": 0.0,
+            "Occupancy": 0.0,
+            "all": 0.0,
         }
         sep_power_counts = {
             "Energy": 0,
@@ -520,22 +571,34 @@ def compute_metrics(flags):
                 fname = os.path.join(flags.plot_folder, feat_name.replace(" ", ""))
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                sep_power = make_hist(feats_geant[:,i], feats_gen[:,i], xlabel = feat_name, model_name=flags.name, fname=fname)
-                test = kstest(feats_geant[:,i], feats_gen[:,i])
+                sep_power = make_hist(
+                    feats_geant[:, i],
+                    feats_gen[:, i],
+                    xlabel=feat_name,
+                    model_name=flags.name,
+                    fname=fname,
+                )
+                test = kstest(feats_geant[:, i], feats_gen[:, i])
                 ks_metric, ks_pval = test.statistic, test.pvalue
 
-            sep_power_result_str += "%i %s: %.3e / %.3e \n" % (i, feat_name, sep_power, ks_metric)
+            sep_power_result_str += "%i %s: %.3e / %.3e \n" % (
+                i,
+                feat_name,
+                sep_power,
+                ks_metric,
+            )
 
-            #ignore incident E
-            if("Incident" in feat_name): continue
+            # ignore incident E
+            if "Incident" in feat_name:
+                continue
 
-            if("Energy" in feat_name):
+            if "Energy" in feat_name:
                 sum_key = "Energy"
-            elif("Center" in feat_name):
+            elif "Center" in feat_name:
                 sum_key = "Center"
-            elif("Width" in feat_name):
+            elif "Width" in feat_name:
                 sum_key = "Width"
-            elif("Occupancy" in feat_name):
+            elif "Occupancy" in feat_name:
                 sum_key = "Occupancy"
             else:
                 print("unmatched feat %s" % feat_name)
@@ -544,10 +607,10 @@ def compute_metrics(flags):
             sep_power_sums[sum_key] += sep_power
             ks_sums[sum_key] += ks_metric
             sep_power_counts[sum_key] += 1
-            sep_power_sums['all'] += sep_power
-            sep_power_sums['all'] += sep_power
-            ks_sums['all'] += ks_metric
-            sep_power_counts['all'] += 1
+            sep_power_sums["all"] += sep_power
+            sep_power_sums["all"] += sep_power
+            ks_sums["all"] += ks_metric
+            sep_power_counts["all"] += 1
 
         # Convert fraction profiles to absolute energy if requested
         if flags.use_absolute:
@@ -574,17 +637,27 @@ def compute_metrics(flags):
                 fname = os.path.join(flags.plot_folder, feat_name.replace(" ", ""))
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                sep_power = make_hist(plot_long_geant[:,i], plot_long_gen[:,i], xlabel=feat_name, model_name=flags.name, fname=fname)
-                ks_metric = kstest(plot_long_geant[:,i], plot_long_gen[:,i]).statistic
+                sep_power = make_hist(
+                    plot_long_geant[:, i],
+                    plot_long_gen[:, i],
+                    xlabel=feat_name,
+                    model_name=flags.name,
+                    fname=fname,
+                )
+                ks_metric = kstest(plot_long_geant[:, i], plot_long_gen[:, i]).statistic
 
-            sep_power_result_str += "%s: %.3e / %.3e \n" % (feat_name, sep_power, ks_metric)
+            sep_power_result_str += "%s: %.3e / %.3e \n" % (
+                feat_name,
+                sep_power,
+                ks_metric,
+            )
             sep_power_sums["Energy"] += sep_power
             ks_sums["Energy"] += ks_metric
             sep_power_counts["Energy"] += 1
 
-            sep_power_sums['all'] += sep_power
-            ks_sums['all'] += ks_metric
-            sep_power_counts['all'] += 1
+            sep_power_sums["all"] += sep_power
+            ks_sums["all"] += ks_metric
+            sep_power_counts["all"] += 1
 
         # Per-ring transverse profile histograms
         for i in range(nRings):
@@ -593,25 +666,40 @@ def compute_metrics(flags):
                 fname = os.path.join(flags.plot_folder, feat_name.replace(" ", ""))
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                sep_power = make_hist(plot_trans_geant[:,i], plot_trans_gen[:,i], xlabel=feat_name, model_name=flags.name, fname=fname)
-                ks_metric = kstest(plot_trans_geant[:,i], plot_trans_gen[:,i]).statistic
+                sep_power = make_hist(
+                    plot_trans_geant[:, i],
+                    plot_trans_gen[:, i],
+                    xlabel=feat_name,
+                    model_name=flags.name,
+                    fname=fname,
+                )
+                ks_metric = kstest(
+                    plot_trans_geant[:, i], plot_trans_gen[:, i]
+                ).statistic
 
-            sep_power_result_str += "%s: %.3e / %.3e \n" % (feat_name, sep_power, ks_metric)
+            sep_power_result_str += "%s: %.3e / %.3e \n" % (
+                feat_name,
+                sep_power,
+                ks_metric,
+            )
             sep_power_sums["Transverse"] += sep_power
             ks_sums["Transverse"] += ks_metric
             sep_power_counts["Transverse"] += 1
 
-            sep_power_sums['all'] += sep_power
-            ks_sums['all'] += ks_metric
-            sep_power_counts['all'] += 1
+            sep_power_sums["all"] += sep_power
+            ks_sums["all"] += ks_metric
+            sep_power_counts["all"] += 1
 
-        #detailed breakdown in sep file
-        with open(os.path.join(flags.plot_folder, 'sep_power.txt'), 'w') as f:
+        # detailed breakdown in sep file
+        with open(os.path.join(flags.plot_folder, "sep_power.txt"), "w") as f:
             f.write(sep_power_result_str)
 
-        print("Saved all sep. power metrics in %s" %  os.path.join(flags.plot_folder, "sep_power.txt"))
+        print(
+            "Saved all sep. power metrics in %s"
+            % os.path.join(flags.plot_folder, "sep_power.txt")
+        )
 
-        #group by categories for metrics file
+        # group by categories for metrics file
         sep_power_metrics_str = ""
         for key in sep_power_sums.keys():
             norm = sep_power_counts[key]
@@ -619,65 +707,75 @@ def compute_metrics(flags):
                 continue
             avg_sep = sep_power_sums[key] / norm
             avg_ks = ks_sums[key] / norm
-            sep_power_metrics_str += "Avg separation power / KS of %s features: %.3e / %.3e \n" % (key, avg_sep, avg_ks)
+            sep_power_metrics_str += (
+                "Avg separation power / KS of %s features: %.3e / %.3e \n"
+                % (key, avg_sep, avg_ks)
+            )
 
         print(sep_power_metrics_str)
 
-        with open(os.path.join(flags.plot_folder, 'metrics.txt'), 'w') as f:
+        with open(os.path.join(flags.plot_folder, "metrics.txt"), "w") as f:
             f.write(sep_power_metrics_str)
 
         # Summary profile plots (average ± std across showers)
         if flags.plot:
             make_profile(
-                plot_long_geant, plot_long_gen,
-                xlabel="Layer", ylabel=profile_ylabel,
+                plot_long_geant,
+                plot_long_gen,
+                xlabel="Layer",
+                ylabel=profile_ylabel,
                 model_name=flags.name,
                 fname=os.path.join(flags.plot_folder, "LongitudinalProfile"),
             )
             make_profile(
-                plot_trans_geant, plot_trans_gen,
-                xlabel="Ring", ylabel=profile_ylabel,
+                plot_trans_geant,
+                plot_trans_gen,
+                xlabel="Ring",
+                ylabel=profile_ylabel,
                 model_name=flags.name,
                 fname=os.path.join(flags.plot_folder, "Transverse"),
             )
             print("Saved profile summary plots")
 
-
     # Combine scalar features with per-shower profile fractions for classifier/FPD
     feats_cls_gen = np.concatenate((feats_gen, long_gen, trans_gen), axis=1)
     feats_cls_geant = np.concatenate((feats_geant, long_geant, trans_geant), axis=1)
 
-    if(do_classifier):
+    if do_classifier:
         labels_diffu = np.ones((feats_cls_gen.shape[0], 1), dtype=np.float32)
         labels_geant = np.zeros((feats_cls_geant.shape[0], 1), dtype=np.float32)
 
-        labels_all = np.concatenate((labels_diffu, labels_geant), axis = 0)
-        feats_all = np.concatenate((feats_cls_gen, feats_cls_geant), axis = 0)
-
+        labels_all = np.concatenate((labels_diffu, labels_geant), axis=0)
+        feats_all = np.concatenate((feats_cls_gen, feats_cls_geant), axis=0)
 
         scaler = StandardScaler()
         feats_all = scaler.fit_transform(feats_all)
         print(feats_all.shape, labels_all.shape)
-        inputs_all = np.concatenate((feats_all, labels_all), axis = 1)
+        inputs_all = np.concatenate((feats_all, labels_all), axis=1)
 
         ttv_fracs = np.array([0.7, 0.1, 0.2])
         train_data, test_data, val_data = ttv_split(inputs_all, ttv_fracs)
-
 
         input_dim = feats_all.shape[1]
         cls_num_layer = 2
         cls_num_hidden = 2024
         dropout = 0.2
         cls_lr = 1e-4
-        classifier = DNN(input_dim = input_dim, num_layer= cls_num_layer, num_hidden = cls_num_hidden, dropout_probability = dropout)
+        classifier = DNN(
+            input_dim=input_dim,
+            num_layer=cls_num_layer,
+            num_hidden=cls_num_hidden,
+            dropout_probability=dropout,
+        )
         classifier.to(device)
         print(classifier)
-        total_parameters = sum(p.numel() for p in classifier.parameters() if p.requires_grad)
+        total_parameters = sum(
+            p.numel() for p in classifier.parameters() if p.requires_grad
+        )
 
-        print("Classifier has {} parameters".format( int(total_parameters)))
+        print("Classifier has {} parameters".format(int(total_parameters)))
 
-        optimizer = torch.optim.Adam(classifier.parameters(), lr= cls_lr)
-
+        optimizer = torch.optim.Adam(classifier.parameters(), lr=cls_lr)
 
         if flags.save_mem:
             train_data = torchdata.TensorDataset(torch.tensor(train_data))
@@ -688,78 +786,164 @@ def compute_metrics(flags):
             test_data = torchdata.TensorDataset(torch.tensor(test_data).to(device))
             val_data = torchdata.TensorDataset(torch.tensor(val_data).to(device))
 
-        train_dataloader = torchdata.DataLoader(train_data, batch_size=flags.cls_batch_size, shuffle=True)
-        test_dataloader = torchdata.DataLoader(test_data, batch_size=flags.cls_batch_size, shuffle=False)
-        val_dataloader = torchdata.DataLoader(val_data, batch_size=flags.cls_batch_size, shuffle=False)
+        train_dataloader = torchdata.DataLoader(
+            train_data, batch_size=flags.cls_batch_size, shuffle=True
+        )
+        test_dataloader = torchdata.DataLoader(
+            test_data, batch_size=flags.cls_batch_size, shuffle=False
+        )
+        val_dataloader = torchdata.DataLoader(
+            val_data, batch_size=flags.cls_batch_size, shuffle=False
+        )
 
         for i in range(flags.cls_n_iters):
-            classifier = train_and_evaluate_cls(classifier, train_dataloader, val_dataloader, optimizer, flags)
-            #classifier = load_classifier(classifier, flags)
+            classifier = train_and_evaluate_cls(
+                classifier, train_dataloader, val_dataloader, optimizer, flags
+            )
+            # classifier = load_classifier(classifier, flags)
 
             with torch.no_grad():
                 print("Now looking at independent dataset:")
-                eval_acc, eval_auc = evaluate_cls(classifier, test_dataloader, flags,
-                                                            final_eval=True,
-                                                            calibration_data=val_dataloader)
+                eval_acc, eval_auc = evaluate_cls(
+                    classifier,
+                    test_dataloader,
+                    flags,
+                    final_eval=True,
+                    calibration_data=val_dataloader,
+                )
             cls_string = "Result of classifier test (AUC): %.4f \n" % eval_auc
             print(cls_string)
-            with open(os.path.join(flags.plot_folder, 'metrics.txt'), 'a') as f:
+            with open(os.path.join(flags.plot_folder, "metrics.txt"), "a") as f:
                 f.write(cls_string)
 
-    if(do_fpd):
+    if do_fpd:
         min_samples = min(feats_cls_geant.shape[0], 20000)
-        fpd_val, fpd_err = jetnet.evaluation.fpd(feats_cls_geant, feats_cls_gen, min_samples = min_samples)
+        fpd_val, fpd_err = jetnet.evaluation.fpd(
+            feats_cls_geant, feats_cls_gen, min_samples=min_samples
+        )
         kpd_val, kpd_err = jetnet.evaluation.kpd(feats_cls_geant, feats_cls_gen)
 
         fpd_result_str = (
-                f"FPD: {fpd_val*1e3:.4f} ± {fpd_err*1e3:.4f} x 10^-3\n" 
-                f"KPD: {kpd_val*1e3:.4f} ± {kpd_err*1e3:.4f} x 10^-3\n"
-            )
+            f"FPD: {fpd_val * 1e3:.4f} ± {fpd_err * 1e3:.4f} x 10^-3\n"
+            f"KPD: {kpd_val * 1e3:.4f} ± {kpd_err * 1e3:.4f} x 10^-3\n"
+        )
         print(fpd_result_str)
 
-        with open(os.path.join(flags.plot_folder, 'metrics.txt'), 'a') as f:
+        with open(os.path.join(flags.plot_folder, "metrics.txt"), "a") as f:
             f.write(fpd_result_str)
 
-    print("Final metrics saved in %s" % (os.path.join(flags.plot_folder, "metrics.txt")))
+    print(
+        "Final metrics saved in %s" % (os.path.join(flags.plot_folder, "metrics.txt"))
+    )
 
 
-if(__name__ == "__main__"):
-
+if __name__ == "__main__":
     parser = argparse.ArgumentParser()
 
-    parser.add_argument('-p', '--plot_folder', default='plots/eval/', help='Folder to save results')
-    parser.add_argument('-d', '--data_folder', default='data/', help='Folder with Geant dataset')
-    parser.add_argument('--generated', '-g', default='', help='Generated showers')
-    parser.add_argument('--config', '-c', default='config_dataset2.json', help='Training parameters')
-    parser.add_argument('-n', '--nevts', type=int,default=-1, help='Number of events to load')
-    parser.add_argument('--EMin', type = float, default=0.00001, help='Voxel min energy (GeV)')
-    parser.add_argument('--name', default='Model', help='Model name (for plot labels)')
+    parser.add_argument(
+        "-p", "--plot_folder", default="plots/eval/", help="Folder to save results"
+    )
+    parser.add_argument(
+        "-d", "--data_folder", default="data/", help="Folder with Geant dataset"
+    )
+    parser.add_argument("--generated", "-g", default="", help="Generated showers")
+    parser.add_argument(
+        "--config", "-c", default="config_dataset2.json", help="Training parameters"
+    )
+    parser.add_argument(
+        "-n", "--nevts", type=int, default=-1, help="Number of events to load"
+    )
+    parser.add_argument(
+        "--EMin", type=float, default=0.00001, help="Voxel min energy (GeV)"
+    )
+    parser.add_argument("--EMin_rescale", type=bool, default=0, help="bho ")
+    parser.add_argument("--name", default="Model", help="Model name (for plot labels)")
 
-    parser.add_argument('--plot', default=False, action='store_true', help='Save 1D feature plots')
-    parser.add_argument('--seed', type=int, default=123, help='Set random seed for classifier')
+    parser.add_argument(
+        "--plot", default=False, action="store_true", help="Save 1D feature plots"
+    )
+    parser.add_argument(
+        "--seed", type=int, default=123, help="Set random seed for classifier"
+    )
 
-    parser.add_argument('--cls_n_iters', default=1, type=int, help='Num classifiers to train')
-    parser.add_argument('--cls_n_epochs', default=50, type=int, help='Num classifier epochs')
-    parser.add_argument('--cls_batch_size', default=256, type=int, help='classifier batch size')
-    parser.add_argument('--save_mem', action='store_true', default=False,help='Limit GPU memory for classifier')
+    parser.add_argument(
+        "--cls_n_iters", default=1, type=int, help="Num classifiers to train"
+    )
+    parser.add_argument(
+        "--cls_n_epochs", default=50, type=int, help="Num classifier epochs"
+    )
+    parser.add_argument(
+        "--cls_batch_size", default=256, type=int, help="classifier batch size"
+    )
+    parser.add_argument(
+        "--save_mem",
+        action="store_true",
+        default=False,
+        help="Limit GPU memory for classifier",
+    )
 
-    parser.add_argument('--shuffle_labels', default=False, action='store_true', help='Randomly permute labels (for geant-geant bootstraps)')
+    parser.add_argument(
+        "--shuffle_labels",
+        default=False,
+        action="store_true",
+        help="Randomly permute labels (for geant-geant bootstraps)",
+    )
 
-    parser.add_argument('--geant_only', action='store_true', default=False,help='Plots with just geant')
-    parser.add_argument('--single_energy', action='store_true', default=False,help='Flag for the evaluation at fixed incident energy')
-    parser.add_argument('--reprocess', action='store_true', default=False,help='Recompute features for eval')
-    parser.add_argument('--no_occupancy', action='store_true', default=False,help='Dont include occupancy feature')
-    parser.add_argument('-m', '--mode', default='all', help='Which eval metrics to run. Options : hist, cls, fpd, all (default)')
-    parser.add_argument('--apply_layer_weights', action='store_true', default=True,
-                        help='Apply per-layer weights loaded from JSON before feature extraction (default key: weightsPerLayer_V16). On by default.')
-    parser.add_argument('--no_layer_weights', action='store_false', dest='apply_layer_weights',
-                        help='Disable per-layer weights (use legacy uniform x1000 scaling)')
-    parser.add_argument('--layer_weights_file', default='HGCalRecHit_layer_weights.json',
-                        help='JSON file with HGCal layer weights')
-    parser.add_argument('--layer_weights_key', default='weightsPerLayer_V16',
-                        help='Key to read from --layer_weights_file (default: weightsPerLayer_V16)')
-    parser.add_argument('--use_absolute', action='store_true', default=False,
-                        help='Plot per-layer/ring absolute energy instead of energy fraction')
+    parser.add_argument(
+        "--geant_only", action="store_true", default=False, help="Plots with just geant"
+    )
+    parser.add_argument(
+        "--single_energy",
+        action="store_true",
+        default=False,
+        help="Flag for the evaluation at fixed incident energy",
+    )
+    parser.add_argument(
+        "--reprocess",
+        action="store_true",
+        default=False,
+        help="Recompute features for eval",
+    )
+    parser.add_argument(
+        "--no_occupancy",
+        action="store_true",
+        default=False,
+        help="Dont include occupancy feature",
+    )
+    parser.add_argument(
+        "-m",
+        "--mode",
+        default="all",
+        help="Which eval metrics to run. Options : hist, cls, fpd, all (default)",
+    )
+    parser.add_argument(
+        "--apply_layer_weights",
+        action="store_true",
+        default=True,
+        help="Apply per-layer weights loaded from JSON before feature extraction (default key: weightsPerLayer_V16). On by default.",
+    )
+    parser.add_argument(
+        "--no_layer_weights",
+        action="store_false",
+        dest="apply_layer_weights",
+        help="Disable per-layer weights (use legacy uniform x1000 scaling)",
+    )
+    parser.add_argument(
+        "--layer_weights_file",
+        default="HGCalRecHit_layer_weights.json",
+        help="JSON file with HGCal layer weights",
+    )
+    parser.add_argument(
+        "--layer_weights_key",
+        default="weightsPerLayer_V16",
+        help="Key to read from --layer_weights_file (default: weightsPerLayer_V16)",
+    )
+    parser.add_argument(
+        "--use_absolute",
+        action="store_true",
+        default=False,
+        help="Plot per-layer/ring absolute energy instead of energy fraction",
+    )
 
     flags = parser.parse_args()
     compute_metrics(flags)
